@@ -1,0 +1,193 @@
+ARG BASE_IMAGE=docker.io/apecloud/spilo:16.4.0@sha256:ab7d6944172acd2257a94e2088dc42fb5e1965e5ce2c8aeb823cbf3ef9c1d707
+ARG RUST_IMAGE=docker.io/library/rust:1.85.1-slim-bullseye@sha256:1eca9af45f393ac4669b9b63659529638359575f6268cbd4e6543ddc46c53803
+
+FROM ${RUST_IMAGE} AS rust-toolchain
+
+FROM ${BASE_IMAGE} AS pgxs-builder
+
+ARG PGVECTOR_COMMIT=2627c5ff775ae6d7aef0c430121ccf857842d2f2
+ARG PGVECTOR_SHA256=574683afd19df03db4d9e2f2ce98cd359271aa49395596a3e98f8b123af45940
+ARG PGBIGM_COMMIT=735dceba0ecdd8ac1aaaaa207226a7102b6bbd71
+ARG PGBIGM_SHA256=d67e2acbbd89985ed8b3e22c00d6f65a275c1487f4ab10b132d9b29a2a6d2616
+ARG HTTP_COMMIT=ee52345b5929f63a3871685f85974f34b5fa8508
+ARG HTTP_SHA256=924d231a16448095c9eb42cd4f57c02c55bf5295001a6cf4f055d2790446e94d
+ARG VAULT_COMMIT=6e0cd916242d922a646e4d611cc215e09dd429f4
+ARG VAULT_SHA256=bb7b43726aa08a2ca8e4205cd3961d373cb4287a4469fa06929f00939a1b1fc4
+ARG PGMQ_COMMIT=885251cf4dcb4853d7fa253f56e382d84d5f0821
+ARG PGMQ_SHA256=2b421e48299be17f3856fa7435ebb3eb0c0839e47ee28b4e5a2bfc3d674647d4
+ARG BUILD_JOBS=2
+
+USER root
+
+RUN echo "deb https://apt-archive.postgresql.org/pub/repos/apt jammy-pgdg-archive main" \
+        > /etc/apt/sources.list.d/pgdg-archive.list \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends --allow-downgrades -y \
+        build-essential \
+        libcurl4-openssl-dev \
+        libpq-dev=16.4-1.pgdg22.04+1 \
+        libpq5=16.4-1.pgdg22.04+1 \
+        libsodium-dev=1.0.18-1ubuntu0.22.04.1 \
+        libsodium23=1.0.18-1ubuntu0.22.04.1 \
+        postgresql-server-dev-16=16.4-1.pgdg22.04+1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build/pgvector
+RUN curl --retry 5 --retry-all-errors -fsSL "https://codeload.github.com/pgvector/pgvector/tar.gz/${PGVECTOR_COMMIT}" -o /tmp/source.tar.gz \
+    && echo "${PGVECTOR_SHA256}  /tmp/source.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/source.tar.gz --strip-components=1 \
+    && rm /tmp/source.tar.gz \
+    && make -j"${BUILD_JOBS}" PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config OPTFLAGS="" \
+    && make PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config install DESTDIR=/opt/extensions
+
+WORKDIR /build/pg_bigm
+RUN curl --retry 5 --retry-all-errors -fsSL "https://codeload.github.com/pgbigm/pg_bigm/tar.gz/${PGBIGM_COMMIT}" -o /tmp/source.tar.gz \
+    && echo "${PGBIGM_SHA256}  /tmp/source.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/source.tar.gz --strip-components=1 \
+    && rm /tmp/source.tar.gz \
+    && make -j"${BUILD_JOBS}" USE_PGXS=1 PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config \
+    && make USE_PGXS=1 PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config install DESTDIR=/opt/extensions
+
+WORKDIR /build/http
+RUN curl --retry 5 --retry-all-errors -fsSL "https://codeload.github.com/pramsey/pgsql-http/tar.gz/${HTTP_COMMIT}" -o /tmp/source.tar.gz \
+    && echo "${HTTP_SHA256}  /tmp/source.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/source.tar.gz --strip-components=1 \
+    && rm /tmp/source.tar.gz \
+    && make -j"${BUILD_JOBS}" PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config \
+    && make PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config install DESTDIR=/opt/extensions
+
+WORKDIR /build/supabase_vault
+RUN curl --retry 5 --retry-all-errors -fsSL "https://codeload.github.com/supabase/vault/tar.gz/${VAULT_COMMIT}" -o /tmp/source.tar.gz \
+    && echo "${VAULT_SHA256}  /tmp/source.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/source.tar.gz --strip-components=1 \
+    && rm /tmp/source.tar.gz \
+    && make -j"${BUILD_JOBS}" PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config \
+    && make PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config install DESTDIR=/opt/extensions
+
+WORKDIR /build/pgmq
+RUN curl --retry 5 --retry-all-errors -fsSL "https://codeload.github.com/pgmq/pgmq/tar.gz/${PGMQ_COMMIT}" -o /tmp/source.tar.gz \
+    && echo "${PGMQ_SHA256}  /tmp/source.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/source.tar.gz --strip-components=1 \
+    && rm /tmp/source.tar.gz \
+    && make -C pgmq-extension PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config \
+    && make -C pgmq-extension PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config install DESTDIR=/opt/extensions
+
+RUN multiarch="$(dpkg-architecture -qDEB_HOST_MULTIARCH)" \
+    && mkdir -p "/opt/runtime/usr/lib/${multiarch}" \
+    && cp -a /usr/lib/"${multiarch}"/libsodium.so.23* "/opt/runtime/usr/lib/${multiarch}/"
+
+
+FROM pgxs-builder AS wrappers-builder
+
+ARG WRAPPERS_COMMIT=d4a504735cb4b9ae40080529ffb4caaa6462ce54
+ARG WRAPPERS_SHA256=92ba2a1d50e534ec54e48088e1f03df19afa7580195736e6e0c5b6ddbbee8ed8
+ARG CARGO_PGRX_VERSION=0.14.3
+ARG BUILD_JOBS=2
+ARG WRAPPERS_BUILD_JOBS=1
+ARG BUILDARCH
+ARG TARGETARCH
+
+COPY --from=rust-toolchain /usr/local/cargo/ /usr/local/cargo/
+COPY --from=rust-toolchain /usr/local/rustup/ /usr/local/rustup/
+
+ENV CARGO_HOME=/usr/local/cargo \
+    RUSTUP_HOME=/usr/local/rustup \
+    PATH=/usr/local/cargo/bin:/usr/lib/postgresql/16/bin:${PATH}
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+        clang-15 \
+        cmake \
+        git \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN --mount=type=cache,id=wrappers-cargo-${TARGETARCH},target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cargo-pgrx-target-${TARGETARCH},target=/cargo-pgrx-target \
+    CARGO_TARGET_DIR=/cargo-pgrx-target CFLAGS="-O1" CXXFLAGS="-O1" \
+    cargo install cargo-pgrx --version "${CARGO_PGRX_VERSION}" --locked --jobs "${BUILD_JOBS}"
+
+ENV CARGO_BUILD_JOBS=${WRAPPERS_BUILD_JOBS}
+
+WORKDIR /build/wrappers
+RUN --mount=type=cache,id=wrappers-cargo-${TARGETARCH},target=/usr/local/cargo/registry \
+    --mount=type=cache,id=wrappers-target-${TARGETARCH},target=/build/wrappers/target \
+    curl --retry 5 --retry-all-errors -fsSL "https://codeload.github.com/supabase/wrappers/tar.gz/${WRAPPERS_COMMIT}" -o /tmp/source.tar.gz \
+    && echo "${WRAPPERS_SHA256}  /tmp/source.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/source.tar.gz --strip-components=1 \
+    && rm /tmp/source.tar.gz \
+    && cargo pgrx init --pg16=/usr/lib/postgresql/16/bin/pg_config \
+    && cd wrappers \
+    && cargo fetch --locked \
+    && if [ "${BUILDARCH}" != "${TARGETARCH}" ]; then \
+        export CC=clang-15 CXX=clang++-15 \
+            CFLAGS="-O1" CXXFLAGS="-O1" AWS_LC_SYS_CFLAGS="-O1" \
+            CARGO_PROFILE_DEV_LTO=false CARGO_PROFILE_DEV_DEBUG=0 \
+            CARGO_PROFILE_DEV_INCREMENTAL=false; \
+    fi \
+    && cargo pgrx package --no-default-features \
+        --features pg16,helloworld_fdw,airtable_fdw,stripe_fdw,firebase_fdw,logflare_fdw,auth0_fdw,redis_fdw \
+    && mkdir -p /opt/wrappers \
+    && cp -a ../target/release/wrappers-pg16/usr /opt/wrappers/
+
+
+FROM ${BASE_IMAGE} AS binary-extensions
+
+ARG TARGETARCH
+ARG PG_SEARCH_VERSION=0.24.3
+ARG PG_SEARCH_SOURCE_COMMIT=5fa2690053c905d06e8b55d43f3df7aa40ee43a2
+ARG PG_SEARCH_SOURCE_SHA256=bde33cc1958735c4d5311f45be2ae901b6a4cadbc5ce6dcc9da57987acfb8582
+ARG PG_SEARCH_AMD64_SHA256=ca5c45fbbacdc626fbd3c0ee00746875f7b9140c16ed6d0dd11e1beb1f9c5f60
+ARG PG_SEARCH_ARM64_SHA256=cd7cbd891a725748fc72a412f8f0727407f50cf9325ba644f17417d3b451fceb
+
+USER root
+
+RUN case "${TARGETARCH}" in \
+        amd64) pg_search_sha="${PG_SEARCH_AMD64_SHA256}" ;; \
+        arm64) pg_search_sha="${PG_SEARCH_ARM64_SHA256}" ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && pg_search_url="https://github.com/paradedb/paradedb/releases/download/v${PG_SEARCH_VERSION}/postgresql-16-pg-search_${PG_SEARCH_VERSION}-1PARADEDB-jammy_${TARGETARCH}.deb" \
+    && curl --retry 5 --retry-all-errors -fsSL "${pg_search_url}" -o /tmp/pg_search.deb \
+    && echo "${pg_search_sha}  /tmp/pg_search.deb" | sha256sum -c - \
+    && mkdir -p /opt/extensions \
+    && dpkg-deb --extract /tmp/pg_search.deb /opt/extensions \
+    && rm /tmp/pg_search.deb \
+    && pg_search_source_dir=/opt/extensions/usr/share/doc/postgresql-16-pg-search/source \
+    && mkdir -p "${pg_search_source_dir}" \
+    && curl --retry 5 --retry-all-errors -fsSL \
+        "https://codeload.github.com/paradedb/paradedb/tar.gz/${PG_SEARCH_SOURCE_COMMIT}" \
+        -o "${pg_search_source_dir}/paradedb-${PG_SEARCH_VERSION}.tar.gz" \
+    && echo "${PG_SEARCH_SOURCE_SHA256}  ${pg_search_source_dir}/paradedb-${PG_SEARCH_VERSION}.tar.gz" \
+        | sha256sum -c -
+
+
+FROM ${BASE_IMAGE}
+
+ARG BASE_IMAGE
+ARG IMAGE_VERSION=16.4.0-pgvector0.8-pgbigm1.2-pgsearch0.24.3-cron-http-pgcrypto-wrappers-vault-pgmq-v1
+ARG PGVECTOR_VERSION=0.8.0
+ARG PGBIGM_VERSION=1.2-20250903
+ARG HTTP_VERSION=1.7.2
+ARG WRAPPERS_VERSION=0.5.4
+ARG VAULT_VERSION=0.3.1
+ARG PGMQ_VERSION=1.11.1
+ARG PG_SEARCH_VERSION=0.24.3
+
+COPY --from=pgxs-builder /opt/extensions/ /
+COPY --from=pgxs-builder /opt/runtime/ /
+COPY --from=wrappers-builder /opt/wrappers/ /
+COPY --from=binary-extensions /opt/extensions/ /
+COPY --chmod=0755 extensions/pgsodium_getkey /usr/share/postgresql/16/extension/pgsodium_getkey
+RUN mv /launch.sh /launch-spilo.sh
+COPY --chmod=0755 extensions/launch-pg16.4-extensions /launch.sh
+
+LABEL org.opencontainers.image.base.name="${BASE_IMAGE}" \
+      org.opencontainers.image.source="https://github.com/labring/spilo" \
+      org.opencontainers.image.version="${IMAGE_VERSION}" \
+      io.labring.spilo.postgresql.version="16.4" \
+      io.labring.spilo.extension.pg_search.license="AGPL-3.0-or-later" \
+      io.labring.spilo.extension.pg_search.source="https://github.com/paradedb/paradedb/tree/5fa2690053c905d06e8b55d43f3df7aa40ee43a2" \
+      io.labring.spilo.extensions="vector=${PGVECTOR_VERSION};pg_bigm=${PGBIGM_VERSION};http=${HTTP_VERSION};wrappers=${WRAPPERS_VERSION};supabase_vault=${VAULT_VERSION};pgmq=${PGMQ_VERSION};pg_search=${PG_SEARCH_VERSION};pg_cron=1.6;pgcrypto=1.3"
+
+CMD ["/bin/sh", "/launch.sh", "init"]
