@@ -1,0 +1,28 @@
+#!/bin/sh
+
+set -eu
+
+key_provider=/usr/share/postgresql/14/extension/pgsodium_getkey
+key_dir=/run/secrets/pgsodium
+key_file=${key_dir}/vault-root-key
+
+if [ -r "$key_file" ]; then
+    "$key_provider" > /dev/null
+elif [ -n "${VAULT_ROOT_KEY:-}" ] || [ -n "${VAULT_ROOT_KEY_FILE:-}" ]; then
+    key=$($key_provider)
+    install -d -m 0700 -o postgres -g postgres "$key_dir"
+    temporary_key_file=${key_file}.tmp.$$
+    trap 'rm -f "$temporary_key_file"' EXIT HUP INT TERM
+    original_umask=$(umask)
+    umask 077
+    printf '%s' "$key" > "$temporary_key_file"
+    chown postgres:postgres "$temporary_key_file"
+    chmod 0400 "$temporary_key_file"
+    mv -f "$temporary_key_file" "$key_file"
+    umask "$original_umask"
+    trap - EXIT HUP INT TERM
+    unset key original_umask temporary_key_file
+fi
+
+unset VAULT_ROOT_KEY VAULT_ROOT_KEY_FILE
+exec /bin/sh /launch-spilo.sh "$@"

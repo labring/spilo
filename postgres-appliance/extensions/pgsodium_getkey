@@ -1,0 +1,34 @@
+#!/bin/sh
+
+set -eu
+
+default_key_file=/run/secrets/pgsodium/vault-root-key
+key_file=${VAULT_ROOT_KEY_FILE:-}
+
+if [ -z "$key_file" ] && [ -r "$default_key_file" ]; then
+    key_file=$default_key_file
+fi
+
+if [ -n "$key_file" ]; then
+    if [ ! -r "$key_file" ]; then
+        echo "VAULT_ROOT_KEY_FILE is not readable" >&2
+        exit 1
+    fi
+    key=$(tr -d '\r\n' < "$key_file")
+else
+    key=${VAULT_ROOT_KEY:-}
+fi
+
+case "$key" in
+    ''|*[!0-9a-fA-F]*)
+        echo "Vault root key must be exactly 64 hexadecimal characters" >&2
+        exit 1
+        ;;
+esac
+
+if [ "${#key}" -ne 64 ]; then
+    echo "Vault root key must be exactly 64 hexadecimal characters" >&2
+    exit 1
+fi
+
+printf '%s\n' "$key"
