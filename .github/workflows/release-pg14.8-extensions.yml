@@ -1,0 +1,187 @@
+name: Release image
+
+on:
+  push:
+    tags:
+      - release-14.8.0-*
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Immutable Docker image tag
+        required: true
+        default: 14.8.0-pgvector0.8-pgbigm1.2-pgsearch0.20.11-cron-http-pgcrypto-wrappers-vault-pgmq-v1
+        type: string
+
+env:
+  IMAGE_NAME: ghcr.io/labring/spilo
+  TEST_IMAGE: local/spilo-pg14.8-extensions
+
+run-name: release ghcr.io/labring/spilo:${{ github.event_name == 'push' && github.ref_name || inputs.image_tag }} from ${{ github.ref_name }}
+
+concurrency:
+  group: pg14.8-extensions-release
+  cancel-in-progress: false
+
+jobs:
+  validate-input:
+    name: Validate release input
+    runs-on: ubuntu-22.04
+    outputs:
+      image-tag: ${{ steps.validate.outputs.image-tag }}
+    permissions:
+      contents: read
+    steps:
+      - name: Validate image tag
+        id: validate
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.image_tag }}
+        run: |
+          IMAGE_TAG=${REQUESTED_TAG#release-}
+          if [[ ! "$IMAGE_TAG" =~ ^14\.8\.0-[a-zA-Z0-9_.-]+$ || ${#IMAGE_TAG} -gt 128 ]]; then
+            echo "invalid PostgreSQL 14.8 image tag: $IMAGE_TAG" >&2
+            exit 1
+          fi
+          echo "image-tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+
+  test-image:
+    name: Test linux/amd64
+    needs: validate-input
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build image for tests
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: postgres-appliance
+          file: postgres-appliance/Dockerfile.pg14.8-extensions
+          load: true
+          platforms: linux/amd64
+          tags: ${{ env.TEST_IMAGE }}:amd64
+          build-args: |
+            IMAGE_VERSION=${{ needs.validate-input.outputs.image-tag }}
+          cache-from: type=gha,scope=pg14.8-amd64
+          cache-to: type=gha,mode=max,scope=pg14.8-amd64
+
+      - name: Validate image contract
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
+          EXPECTED_IMAGE_VERSION: ${{ needs.validate-input.outputs.image-tag }}
+          SPILO_TEST_IMAGE: ${{ env.TEST_IMAGE }}:amd64
+        run: postgres-appliance/tests/test_extensions_image.sh
+
+      - name: Validate extension runtime
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
+          SPILO_TEST_IMAGE: ${{ env.TEST_IMAGE }}:amd64
+        run: postgres-appliance/tests/test_extensions_runtime.sh
+
+      - name: Validate existing PostgreSQL 14 data
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
+          SPILO_TEST_IMAGE: ${{ env.TEST_IMAGE }}:amd64
+        run: postgres-appliance/tests/test_existing_data_upgrade.sh
+
+      - name: Validate Spilo and Patroni bootstrap
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
+          SPILO_TEST_IMAGE: ${{ env.TEST_IMAGE }}:amd64
+        run: postgres-appliance/tests/test_spilo_bootstrap.sh
+
+      - name: Login to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push tested platform by digest
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: postgres-appliance
+          file: postgres-appliance/Dockerfile.pg14.8-extensions
+          platforms: linux/amd64
+          build-args: |
+            IMAGE_VERSION=${{ needs.validate-input.outputs.image-tag }}
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=pg14.8-amd64
+          cache-to: type=gha,mode=max,scope=pg14.8-amd64
+          provenance: mode=max
+          sbom: true
+
+      - name: Export image digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload image digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: digest-amd64
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-image:
+    name: Publish amd64 image
+    needs:
+      - validate-input
+      - test-image
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download image digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Validate immutable image tag
+        env:
+          IMAGE_TAG: ${{ needs.validate-input.outputs.image-tag }}
+        run: |
+          if docker buildx imagetools inspect "${IMAGE_NAME}:${IMAGE_TAG}" > /dev/null 2>&1; then
+            echo "refusing to overwrite ${IMAGE_NAME}:${IMAGE_TAG}" >&2
+            exit 1
+          fi
+
+      - name: Publish amd64 image manifest
+        env:
+          IMAGE_TAG: ${{ needs.validate-input.outputs.image-tag }}
+        run: |
+          mapfile -t digest_files < <(find /tmp/digests -type f | sort)
+          if [[ ${#digest_files[@]} -ne 1 ]]; then
+            echo "expected one amd64 digest, got ${#digest_files[@]}" >&2
+            exit 1
+          fi
+          sources=()
+          for digest_file in "${digest_files[@]}"; do
+            sources+=("${IMAGE_NAME}@sha256:$(basename "$digest_file")")
+          done
+          docker buildx imagetools create \
+            --tag "${IMAGE_NAME}:${IMAGE_TAG}" \
+            "${sources[@]}"
+          docker buildx imagetools inspect "${IMAGE_NAME}:${IMAGE_TAG}"
