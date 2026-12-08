@@ -8,7 +8,7 @@ readonly EXPECTED_BASE_IMAGE="${EXPECTED_BASE_IMAGE:-docker.io/wallykk/spilo:14.
 readonly EXPECTED_IMAGE_VERSION="${EXPECTED_IMAGE_VERSION:-14.8.0-pgvector0.8-pgbigm1.2-pgsearch0.20.11-cron-http-pgcrypto-wrappers-vault-pgmq-v1}"
 readonly EXPECTED_POSTGRES_VERSION="${EXPECTED_POSTGRES_VERSION:-14.16}"
 readonly EXPECTED_POSTGRES_PACKAGE_VERSION="${EXPECTED_POSTGRES_PACKAGE_VERSION:-14.16-1.pgdg22.04+1}"
-readonly EXPECTED_EXTENSIONS="${EXPECTED_EXTENSIONS:-vector=0.8.0,pg_bigm=1.2,http=1.7,wrappers=0.5.4,supabase_vault=0.3.1,pgmq=1.11.1,pg_search=0.20.11,pg_cron=1.6,pgcrypto=1.3}"
+readonly EXPECTED_EXTENSIONS="${EXPECTED_EXTENSIONS:-vector=0.8.7,pg_bigm=1.2,http=1.7,wrappers=0.5.4,supabase_vault=0.3.1,pgmq=1.11.1,pg_search=0.20.11,pg_cron=1.6,pgcrypto=1.3}"
 readonly EXPECTED_PG_SEARCH_SOURCE_COMMIT="${EXPECTED_PG_SEARCH_SOURCE_COMMIT:-cd1ba46a116c5a98bd6fe9ae370a2f260aee1394}"
 readonly EXPECTED_PG_SEARCH_SOURCE_SHA256="${EXPECTED_PG_SEARCH_SOURCE_SHA256:-8225e3beca24055bba73d4754a1399998f0a2dae563d158092c9ab06a4671cf2}"
 
