@@ -39,8 +39,10 @@ function find_leader() {
         fi
         ((attempts++))
         if [[ $attempts -ge $timeout ]]; then
-            docker logs "$container"
-            log_error "Leader is not running after $timeout seconds"
+            # find_leader usually runs inside $(...): keep the diagnostics out of the
+            # captured stdout so they reach the CI log.
+            docker logs "$container" >&2
+            log_error "Leader is not running after $timeout seconds" >&2
         fi
         sleep 1
     done
@@ -375,7 +377,7 @@ function main() {
 
     log_info "Waiting for leader..."
     local leader
-    leader="$PREFIX$(find_leader "${PREFIX}spilo1")"
+    leader="$PREFIX$(find_leader "${PREFIX}spilo1")" || exit 1
     test_spilo "$leader"
 }
 

@@ -38,8 +38,13 @@ for i in $(seq 0 7); do
         touch "${PGLOG}/postgresql-$i.csv"
     fi
 done
-chown -R postgres: "$PGROOT" "$RW_DIR/certs"
+# $RW_DIR/postgresql is created above (as root when the container runs as root), so
+# configure_spilo.py finds it already present and never hands it to postgres; Patroni
+# then cannot write its pgpass there. Images built with BuildKit do not carry the
+# /run/postgresql that the postgresql packages create at build time.
+chown -R postgres: "$PGROOT" "$RW_DIR/certs" "$RW_DIR/postgresql"
 chmod -R go-w "$PGROOT"
+chmod 2775 "$RW_DIR/postgresql"
 chmod 01777 "$RW_DIR/tmp"
 chmod 0700 "$PGDATA"
 
