@@ -182,7 +182,10 @@ for version in $DEB_PG_SUPPORTED_VERSIONS; do
             pg_permissions-${PG_PERMISSIONS_COMMIT} \
             pg_profile-${PG_PROFILE} \
             "${EXTRA_EXTENSIONS[@]}"; do
-        make -C "$n" USE_PGXS=1 clean install-strip
+        # Separate invocations: with MAKEFLAGS=-j, "make clean install-strip" runs both
+        # goals concurrently, and clean can delete an object while it is being linked.
+        make -C "$n" USE_PGXS=1 clean
+        make -C "$n" USE_PGXS=1 install-strip
     done
 done
 
@@ -281,7 +284,14 @@ if [ "$DEMO" != "true" ]; then
             if [ "$v1" = "$v2" ]; then
                 started=1
             elif [ $started = 1 ]; then
-                for d1 in extension contrib contrib/postgis-$POSTGIS_VERSION; do
+                # The unversioned postgis-3 packages install a different PostGIS minor per
+                # PostgreSQL major (e.g. 3.6 for 12/13, 3.7 for 14+), so relink whatever
+                # contrib/postgis-* directories this major actually has.
+                postgis_dirs=()
+                for p in "$v1"/contrib/postgis-*/; do
+                    [ -d "$p" ] && postgis_dirs+=("contrib/$(basename "$p")")
+                done
+                for d1 in extension contrib "${postgis_dirs[@]}"; do
                     cd "$v1/$d1"
                     d2="$d1"
                     d1="../../${v1##*/}/$d1"

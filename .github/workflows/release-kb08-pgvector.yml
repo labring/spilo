@@ -1,0 +1,160 @@
+name: Release KB 0.8 pgvector images
+
+# Builds ghcr.io/labring/spilo:<cv>-pgvector-v0.8.7 for every KubeBlocks 0.8 PostgreSQL
+# ClusterVersion listed in postgres-appliance/kb08-pgvector/versions.tsv.
+#
+# Release all CVs by pushing the tag release-kb08-pgvector-v0.8.7.
+# Release some CVs (e.g. to retry one that failed) with workflow_dispatch and a CV list.
+# Each CV is built, tested against its KB 0.8 base image, and only then pushed.
+# An image tag that already exists is never overwritten.
+
+on:
+  push:
+    tags:
+      - release-kb08-pgvector-v*
+  workflow_dispatch:
+    inputs:
+      cvs:
+        description: Space-separated CVs to release (empty = all in versions.tsv)
+        required: false
+        default: ""
+        type: string
+
+env:
+  IMAGE_NAME: ghcr.io/labring/spilo
+  TEST_IMAGE: local/spilo-kb08-pgvector
+  CONTEXT: postgres-appliance/kb08-pgvector
+
+run-name: release KB 0.8 pgvector images from ${{ github.ref_name }}
+
+concurrency:
+  group: kb08-pgvector-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan CVs
+    runs-on: ubuntu-22.04
+    outputs:
+      cvs: ${{ steps.plan.outputs.cvs }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Select CVs
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REQUESTED: ${{ inputs.cvs }}
+        run: |
+          build="$CONTEXT/build.sh"
+          if [[ "$EVENT" == push ]]; then
+            # The tag must name the pgvector version the Dockerfile builds.
+            expected="release-kb08-pgvector-v$("$build" --pgvector-version)"
+            if [[ "$REF_NAME" != "$expected" ]]; then
+              echo "tag $REF_NAME does not match $expected" >&2
+              exit 1
+            fi
+          fi
+          if [[ -z "${REQUESTED// /}" ]]; then
+            cvs=$("$build" --list-json)
+          else
+            for cv in $REQUESTED; do "$build" --env "$cv" > /dev/null; done
+            cvs=$(printf '%s\n' $REQUESTED | jq -Rnc '[inputs | select(length > 0)]')
+          fi
+          echo "releasing: $cvs"
+          echo "cvs=$cvs" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Release ${{ matrix.cv }}
+    needs: plan
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        cv: ${{ fromJSON(needs.plan.outputs.cvs) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Load CV values
+        id: cv
+        env:
+          CV: ${{ matrix.cv }}
+        run: |
+          env_lines=$("$CONTEXT/build.sh" --env "$CV")
+          image_version=$(sed -n 's/^IMAGE_VERSION=//p' <<< "$env_lines")
+          {
+            echo "image-version=$image_version"
+            echo "build-args<<EOF"
+            grep -v '^OLD_VECTOR_VERSION=' <<< "$env_lines"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate immutable image tag
+        env:
+          IMAGE_TAG: ${{ steps.cv.outputs.image-version }}
+        run: |
+          if docker buildx imagetools inspect "${IMAGE_NAME}:${IMAGE_TAG}" > /dev/null 2>&1; then
+            echo "refusing to overwrite ${IMAGE_NAME}:${IMAGE_TAG}" >&2
+            exit 1
+          fi
+
+      - name: Build image for tests
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ env.CONTEXT }}
+          file: ${{ env.CONTEXT }}/Dockerfile
+          load: true
+          platforms: linux/amd64
+          tags: ${{ env.TEST_IMAGE }}:${{ matrix.cv }}
+          build-args: ${{ steps.cv.outputs.build-args }}
+          cache-from: type=gha,scope=kb08-pgvector-${{ matrix.cv }}-amd64
+          cache-to: type=gha,mode=max,scope=kb08-pgvector-${{ matrix.cv }}-amd64
+
+      - name: Validate image, upgrade from the KB 0.8 base image and fresh install
+        env:
+          CV: ${{ matrix.cv }}
+          DOCKER_DEFAULT_PLATFORM: linux/amd64
+          SPILO_TEST_IMAGE: ${{ env.TEST_IMAGE }}:${{ matrix.cv }}
+        run: ${{ env.CONTEXT }}/test.sh
+
+      - name: Push tested image
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ env.CONTEXT }}
+          file: ${{ env.CONTEXT }}/Dockerfile
+          platforms: linux/amd64
+          build-args: ${{ steps.cv.outputs.build-args }}
+          tags: ${{ env.IMAGE_NAME }}:${{ steps.cv.outputs.image-version }}
+          push: true
+          cache-from: type=gha,scope=kb08-pgvector-${{ matrix.cv }}-amd64
+          cache-to: type=gha,mode=max,scope=kb08-pgvector-${{ matrix.cv }}-amd64
+          provenance: mode=max
+          sbom: true
+
+      - name: Show published image
+        env:
+          IMAGE_TAG: ${{ steps.cv.outputs.image-version }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect "${IMAGE_NAME}:${IMAGE_TAG}"
+          echo "### ${IMAGE_NAME}:${IMAGE_TAG}" >> "$GITHUB_STEP_SUMMARY"
+          echo "digest: \`${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"

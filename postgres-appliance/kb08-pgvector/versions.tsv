@@ -1,0 +1,9 @@
+# KubeBlocks 0.8 PostgreSQL ClusterVersions that get pgvector 0.8.7.
+# Single source of truth for postgres-appliance/kb08-pgvector/build.sh, the tests and the release workflow.
+# Fields are tab separated. base_image is the image of the KB 0.8 addon CV, pinned by index digest.
+# PG12 CVs (12.14.0, 12.14.1, 12.15.0) are absent: pgvector 0.8.x does not build on PostgreSQL 12.
+#cv	pg_major	base_image	postgres_package	libpq_package	postgres_version	old_vector
+14.7.2	14	docker.io/apecloud/spilo:14.7.2-pgvector-v0.5.0@sha256:3fab03162c6b7ea5588d2abf20074997018ef2508a29a94b079e4f14843719f0	14.10-1.pgdg22.04+1	16.1-1.pgdg22.04+1	14.10	0.5.0
+14.8.0	14	docker.io/apecloud/spilo:14.8.0-pgvector-v0.5.0@sha256:f79b43e418e8d505aa3a9c073c19de7a2ae75cd101b8fb1ffd8d1ebe44273868	14.10-1.pgdg22.04+1	16.1-1.pgdg22.04+1	14.10	0.5.0
+15.7.0	15	docker.io/apecloud/spilo:15.7.0@sha256:52a61707d3478867c8e5aef88ea6f6866711552a75dcd9e3fa03a488897b85e2	15.7-1.pgdg22.04+1	16.3-1.pgdg22.04+1	15.7	0.6.1
+16.4.0	16	docker.io/apecloud/spilo:16.4.0@sha256:ab7d6944172acd2257a94e2088dc42fb5e1965e5ce2c8aeb823cbf3ef9c1d707	16.4-1.pgdg22.04+1	16.4-1.pgdg22.04+1	16.4	0.7.4
