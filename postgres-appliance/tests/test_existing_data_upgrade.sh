@@ -71,6 +71,17 @@ test "$before_version" = "0.8.0"
 row_count=$(/usr/lib/postgresql/14/bin/psql -h "$socket_dir" -p "$port" -U postgres -tAc \
     "SELECT count(*) FROM existing_data_test WHERE embedding = '[1,2,3]'::vector AND payload = 'created-by-base-image'")
 test "$row_count" = "1"
+
+/usr/lib/postgresql/14/bin/psql -h "$socket_dir" -p "$port" -U postgres -v ON_ERROR_STOP=1 \
+    -c "ALTER EXTENSION vector UPDATE"
+
+after_version=$(/usr/lib/postgresql/14/bin/psql -h "$socket_dir" -p "$port" -U postgres -tAc \
+    "SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+test "$after_version" = "0.8.7"
+
+row_count=$(/usr/lib/postgresql/14/bin/psql -h "$socket_dir" -p "$port" -U postgres -tAc \
+    "SELECT count(*) FROM existing_data_test WHERE embedding = '[1,2,3]'::vector AND payload = 'created-by-base-image'")
+test "$row_count" = "1"
 CANDIDATE_SCRIPT
 
 echo "validated existing PostgreSQL 14 data from the 14.8.0 CV lineage with the extensions image"
