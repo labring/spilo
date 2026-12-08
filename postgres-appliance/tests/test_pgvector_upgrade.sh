@@ -69,11 +69,11 @@ test "$before_version" = "0.7.4"
 
 after_version=$(/usr/lib/postgresql/16/bin/psql -h "$socket_dir" -p "$port" -U postgres -tAc \
     "SELECT extversion FROM pg_extension WHERE extname = 'vector'")
-test "$after_version" = "0.8.0"
+test "$after_version" = "0.8.7"
 
 row_count=$(/usr/lib/postgresql/16/bin/psql -h "$socket_dir" -p "$port" -U postgres -tAc \
     "SELECT count(*) FROM vector_upgrade_test WHERE embedding = '[1,2,3]'::vector")
 test "$row_count" = "1"
 CANDIDATE_SCRIPT
 
-echo "validated pgvector upgrade from 0.7.4 to 0.8.0 with existing PG16.4 data"
+echo "validated pgvector upgrade from 0.7.4 to 0.8.7 with existing PG16.4 data"

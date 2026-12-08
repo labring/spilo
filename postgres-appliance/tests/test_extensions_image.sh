@@ -5,7 +5,7 @@ set -euo pipefail
 readonly IMAGE="${SPILO_TEST_IMAGE:-${1:-}}"
 readonly EXPECTED_IMAGE_VERSION="${EXPECTED_IMAGE_VERSION:-16.4.0-pgvector0.8-pgbigm1.2-pgsearch0.24.3-cron-http-pgcrypto-wrappers-vault-pgmq-v1}"
 readonly EXPECTED_POSTGRES_VERSION="${EXPECTED_POSTGRES_VERSION:-16.4}"
-readonly EXPECTED_EXTENSIONS="${EXPECTED_EXTENSIONS:-vector=0.8.0,pg_bigm=1.2,http=1.7,wrappers=0.5.4,supabase_vault=0.3.1,pgmq=1.11.1,pg_search=0.24.3,pg_cron=1.6,pgcrypto=1.3}"
+readonly EXPECTED_EXTENSIONS="${EXPECTED_EXTENSIONS:-vector=0.8.7,pg_bigm=1.2,http=1.7,wrappers=0.5.4,supabase_vault=0.3.1,pgmq=1.11.1,pg_search=0.24.3,pg_cron=1.6,pgcrypto=1.3}"
 readonly EXPECTED_PG_SEARCH_SOURCE_SHA256="${EXPECTED_PG_SEARCH_SOURCE_SHA256:-bde33cc1958735c4d5311f45be2ae901b6a4cadbc5ce6dcc9da57987acfb8582}"
 
 if [[ -z "$IMAGE" ]]; then
