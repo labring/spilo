@@ -1,27 +1,33 @@
 #!/usr/bin/env bash
 #
-# Validate the KubeBlocks 0.8 PostgreSQL 14 pgvector image:
-#   1. the image keeps the base image's PostgreSQL package and command;
-#   2. a new database gets pgvector 0.8.7;
-#   3. data and indexes created by the original KB 0.8 image (pgvector 0.5.0)
-#      keep working after the image switch and after ALTER EXTENSION vector UPDATE.
+# Validate one KubeBlocks 0.8 pgvector image:
+#   1. the image keeps the base image's PostgreSQL package, environment and command;
+#   2. data and indexes created by the original KB 0.8 CV image (its old pgvector)
+#      keep working after the image switch and after ALTER EXTENSION vector UPDATE;
+#   3. a new database gets pgvector 0.8.7.
+#
+# usage: CV=<cv> SPILO_TEST_IMAGE=<image> test.sh
+# The expected values for the CV come from versions.tsv (via build.sh --env).
 
 set -euo pipefail
 
-readonly CANDIDATE_IMAGE="${SPILO_TEST_IMAGE:-${1:-}}"
-readonly BASE_IMAGE="${SPILO_BASE_IMAGE:-docker.io/apecloud/spilo:14.8.0-pgvector-v0.5.0@sha256:f79b43e418e8d505aa3a9c073c19de7a2ae75cd101b8fb1ffd8d1ebe44273868}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly HERE
+readonly CANDIDATE_IMAGE="${SPILO_TEST_IMAGE:-}"
 readonly EXPECTED_ARCHITECTURE="${EXPECTED_ARCHITECTURE:-amd64}"
-readonly EXPECTED_IMAGE_VERSION="${EXPECTED_IMAGE_VERSION:-14.8.0-pgvector-v0.8.7}"
-readonly EXPECTED_POSTGRES_VERSION="${EXPECTED_POSTGRES_VERSION:-14.10}"
-readonly EXPECTED_POSTGRES_PACKAGE_VERSION="${EXPECTED_POSTGRES_PACKAGE_VERSION:-14.10-1.pgdg22.04+1}"
-readonly EXPECTED_OLD_VECTOR_VERSION="${EXPECTED_OLD_VECTOR_VERSION:-0.5.0}"
-readonly EXPECTED_VECTOR_VERSION="${EXPECTED_VECTOR_VERSION:-0.8.7}"
-readonly TEST_VOLUME="spilo-kb08-pgvector-${RANDOM}-$$"
 
-if [[ -z "$CANDIDATE_IMAGE" ]]; then
-    echo "usage: SPILO_TEST_IMAGE=<image> $0" >&2
+if [[ -z "${CV:-}" || -z "$CANDIDATE_IMAGE" ]]; then
+    echo "usage: CV=<cv> SPILO_TEST_IMAGE=<image> $0" >&2
     exit 2
 fi
+
+cv_env=$("$HERE/build.sh" --env "$CV")
+while IFS='=' read -r key value; do
+    declare -r "$key=$value"
+done <<< "$cv_env"
+# The release workflow may override the image version it publishes.
+readonly EXPECTED_IMAGE_VERSION="${EXPECTED_IMAGE_VERSION:-$IMAGE_VERSION}"
+readonly TEST_VOLUME="spilo-kb08-pgvector-${CV//./-}-${RANDOM}-$$"
 
 if ! docker info > /dev/null 2>&1; then
     echo "docker daemon is not available" >&2
@@ -29,7 +35,7 @@ if ! docker info > /dev/null 2>&1; then
 fi
 
 fail() {
-    echo "$*" >&2
+    echo "[$CV] $*" >&2
     exit 1
 }
 
@@ -49,6 +55,9 @@ actual=$(label "$CANDIDATE_IMAGE" org.opencontainers.image.base.name)
 actual=$(label "$CANDIDATE_IMAGE" org.opencontainers.image.version)
 [[ "$actual" == "$EXPECTED_IMAGE_VERSION" ]] || fail "expected image version $EXPECTED_IMAGE_VERSION, got ${actual:-unknown}"
 
+actual=$(label "$CANDIDATE_IMAGE" io.labring.spilo.postgresql.cv-lineage)
+[[ "$actual" == "postgresql-$CV" ]] || fail "expected CV lineage postgresql-$CV, got ${actual:-unknown}"
+
 actual=$(docker image inspect --format '{{ json .Config.Cmd }}' "$CANDIDATE_IMAGE")
 [[ "$actual" == '["/bin/sh","/launch.sh","init"]' ]] || fail "unexpected image command $actual"
 
@@ -60,37 +69,38 @@ candidate_env=$(docker image inspect --format '{{ json .Config.Env }}' "$CANDIDA
 [[ "$base_env" == "$candidate_env" ]] || fail "image environment differs from the base image"
 
 docker run --rm -i \
-    --env EXPECTED_POSTGRES_VERSION="$EXPECTED_POSTGRES_VERSION" \
-    --env EXPECTED_POSTGRES_PACKAGE_VERSION="$EXPECTED_POSTGRES_PACKAGE_VERSION" \
-    --env EXPECTED_VECTOR_VERSION="$EXPECTED_VECTOR_VERSION" \
+    --env PG_MAJOR="$PG_MAJOR" \
+    --env POSTGRES_VERSION="$POSTGRES_VERSION" \
+    --env POSTGRES_PACKAGE_VERSION="$POSTGRES_PACKAGE_VERSION" \
+    --env PGVECTOR_VERSION="$PGVECTOR_VERSION" \
     --entrypoint bash \
     "$CANDIDATE_IMAGE" -seu <<'CONTRACT_SCRIPT'
-actual=$(/usr/lib/postgresql/14/bin/postgres --version | awk '{print $3}')
-[[ "$actual" == "$EXPECTED_POSTGRES_VERSION" ]] || { echo "expected PostgreSQL $EXPECTED_POSTGRES_VERSION, got $actual" >&2; exit 1; }
+actual=$(/usr/lib/postgresql/$PG_MAJOR/bin/postgres --version | awk '{print $3}')
+[[ "$actual" == "$POSTGRES_VERSION" ]] || { echo "expected PostgreSQL $POSTGRES_VERSION, got $actual" >&2; exit 1; }
 
-actual=$(dpkg-query -W -f='${Version}' postgresql-14)
-[[ "$actual" == "$EXPECTED_POSTGRES_PACKAGE_VERSION" ]] || { echo "expected postgresql-14 $EXPECTED_POSTGRES_PACKAGE_VERSION, got $actual" >&2; exit 1; }
+actual=$(dpkg-query -W -f='${Version}' "postgresql-$PG_MAJOR")
+[[ "$actual" == "$POSTGRES_PACKAGE_VERSION" ]] || { echo "expected postgresql-$PG_MAJOR $POSTGRES_PACKAGE_VERSION, got $actual" >&2; exit 1; }
 
 # No build toolchain or server headers package may leak into the runtime image.
-for pkg in postgresql-server-dev-14 build-essential; do
+for pkg in "postgresql-server-dev-$PG_MAJOR" build-essential; do
     if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then
         echo "build package leaked into the runtime image: $pkg" >&2
         exit 1
     fi
 done
 
-grep -qx "default_version = '${EXPECTED_VECTOR_VERSION}'" /usr/share/postgresql/14/extension/vector.control
-if ldd /usr/lib/postgresql/14/lib/vector.so | grep -q 'not found'; then
-    ldd /usr/lib/postgresql/14/lib/vector.so >&2
+grep -qx "default_version = '${PGVECTOR_VERSION}'" "/usr/share/postgresql/$PG_MAJOR/extension/vector.control"
+if ldd "/usr/lib/postgresql/$PG_MAJOR/lib/vector.so" | grep -q 'not found'; then
+    ldd "/usr/lib/postgresql/$PG_MAJOR/lib/vector.so" >&2
     exit 1
 fi
 test -x /launch.sh
-test -r /usr/share/doc/postgresql-14-pgvector/LICENSE
+test -r "/usr/share/doc/postgresql-$PG_MAJOR-pgvector/LICENSE"
 CONTRACT_SCRIPT
-echo "ok: image contract"
+echo "[$CV] ok: image contract (PostgreSQL $POSTGRES_VERSION unchanged)"
 
 # ---------------------------------------------------------------------------
-# 2 + 3. Existing 0.5.0 data from the base image, then the candidate image
+# 2 + 3. Existing data from the base image, then the candidate image
 # ---------------------------------------------------------------------------
 cleanup() {
     docker volume rm -f "$TEST_VOLUME" > /dev/null 2>&1 || true
@@ -98,33 +108,35 @@ cleanup() {
 trap cleanup EXIT
 docker volume create "$TEST_VOLUME" > /dev/null
 
-# Shared helper sourced by both containers.
+# Shared helper evaluated in both containers.
 read -r -d '' PG_HELPERS <<'HELPERS' || true
+readonly pg_bin=/usr/lib/postgresql/$PG_MAJOR/bin
 readonly data_dir=/var/lib/postgresql/kb08-pgvector/data
 readonly socket_dir=/tmp/kb08-pgvector
 readonly port=55432
 psql_q() {
-    /usr/lib/postgresql/14/bin/psql -h "$socket_dir" -p "$port" -U postgres -v ON_ERROR_STOP=1 -q "$@"
+    "$pg_bin/psql" -h "$socket_dir" -p "$port" -U postgres -v ON_ERROR_STOP=1 -q "$@"
 }
 start_pg() {
     install -d -o postgres -g postgres "$socket_dir"
-    su postgres -c "/usr/lib/postgresql/14/bin/pg_ctl -D $data_dir -o '-k $socket_dir -p $port' -w start" > /dev/null
-    trap 'su postgres -c "/usr/lib/postgresql/14/bin/pg_ctl -D $data_dir -m fast -w stop" > /dev/null' EXIT
+    su postgres -c "$pg_bin/pg_ctl -D $data_dir -o '-k $socket_dir -p $port' -w start" > /dev/null
+    trap 'su postgres -c "$pg_bin/pg_ctl -D $data_dir -m fast -w stop" > /dev/null' EXIT
 }
 HELPERS
 
 docker run --rm -i \
     --volume "$TEST_VOLUME:/var/lib/postgresql/kb08-pgvector" \
     --env PG_HELPERS="$PG_HELPERS" \
-    --env EXPECTED_OLD_VECTOR_VERSION="$EXPECTED_OLD_VECTOR_VERSION" \
+    --env PG_MAJOR="$PG_MAJOR" \
+    --env OLD_VECTOR_VERSION="$OLD_VECTOR_VERSION" \
     --entrypoint bash \
     "$BASE_IMAGE" -seu <<'BASE_SCRIPT'
 eval "$PG_HELPERS"
 install -d -o postgres -g postgres "$(dirname "$data_dir")"
-su postgres -c "/usr/lib/postgresql/14/bin/initdb --auth-local=trust --auth-host=reject -D $data_dir" > /dev/null
+su postgres -c "$pg_bin/initdb --auth-local=trust --auth-host=reject -D $data_dir" > /dev/null
 start_pg
 
-psql_q -q <<'SQL'
+psql_q <<'SQL'
 CREATE EXTENSION vector;
 CREATE TABLE kb08_items (
   id bigint PRIMARY KEY,
@@ -139,15 +151,17 @@ CREATE INDEX kb08_items_ivf ON kb08_items USING ivfflat (embedding vector_cosine
 SQL
 
 actual=$(psql_q -tAc "SELECT extversion FROM pg_extension WHERE extname = 'vector'")
-[[ "$actual" == "$EXPECTED_OLD_VECTOR_VERSION" ]] || { echo "base image created vector $actual" >&2; exit 1; }
+[[ "$actual" == "$OLD_VECTOR_VERSION" ]] || { echo "base image created vector $actual, expected $OLD_VECTOR_VERSION" >&2; exit 1; }
 BASE_SCRIPT
-echo "ok: created pgvector ${EXPECTED_OLD_VECTOR_VERSION} data with the base image"
+echo "[$CV] ok: created pgvector ${OLD_VECTOR_VERSION} data and indexes with the base image"
 
 docker run --rm -i \
     --volume "$TEST_VOLUME:/var/lib/postgresql/kb08-pgvector" \
     --env PG_HELPERS="$PG_HELPERS" \
-    --env EXPECTED_OLD_VECTOR_VERSION="$EXPECTED_OLD_VECTOR_VERSION" \
-    --env EXPECTED_VECTOR_VERSION="$EXPECTED_VECTOR_VERSION" \
+    --env PG_MAJOR="$PG_MAJOR" \
+    --env CV="$CV" \
+    --env OLD_VECTOR_VERSION="$OLD_VECTOR_VERSION" \
+    --env PGVECTOR_VERSION="$PGVECTOR_VERSION" \
     --entrypoint bash \
     "$CANDIDATE_IMAGE" -seu <<'CANDIDATE_SCRIPT'
 eval "$PG_HELPERS"
@@ -183,33 +197,33 @@ SQL
 }
 
 actual=$(psql_q -tAc "SELECT extversion FROM pg_extension WHERE extname = 'vector'")
-[[ "$actual" == "$EXPECTED_OLD_VECTOR_VERSION" ]] || { echo "before update: vector $actual" >&2; exit 1; }
+[[ "$actual" == "$OLD_VECTOR_VERSION" ]] || { echo "before update: vector $actual" >&2; exit 1; }
 
 # New library with the old SQL definitions: this is the state right after the image switch.
 check_index_queries
-echo "ok: ${EXPECTED_OLD_VECTOR_VERSION} objects work with the ${EXPECTED_VECTOR_VERSION} library"
+echo "[$CV] ok: ${OLD_VECTOR_VERSION} objects work with the ${PGVECTOR_VERSION} library"
 
-psql_q -q -c "ALTER EXTENSION vector UPDATE"
+psql_q -c "ALTER EXTENSION vector UPDATE"
 actual=$(psql_q -tAc "SELECT extversion FROM pg_extension WHERE extname = 'vector'")
-[[ "$actual" == "$EXPECTED_VECTOR_VERSION" ]] || { echo "after update: vector $actual" >&2; exit 1; }
+[[ "$actual" == "$PGVECTOR_VERSION" ]] || { echo "after update: vector $actual" >&2; exit 1; }
 check_index_queries
 
 rows=$(psql_q -tAc "SELECT count(*) FROM kb08_items WHERE payload = 'created-by-kb08-base-image'")
 [[ "$rows" == 2000 ]] || { echo "expected 2000 rows, got $rows" >&2; exit 1; }
 
 # Writes into the old indexes and a rebuild with the new version.
-psql_q -q <<'SQL'
+psql_q <<'SQL'
 INSERT INTO kb08_items VALUES (100001, '[100,100,100]', 'written-after-update');
 REINDEX INDEX kb08_items_hnsw;
 REINDEX INDEX kb08_items_ivf;
 SQL
 hit=$(psql_q -tA -c "SET enable_seqscan = off; SELECT id FROM kb08_items ORDER BY embedding <-> '[100,100,100]' LIMIT 1")
 [[ "$hit" == 100001 ]] || { echo "HNSW after insert+reindex returned $hit" >&2; exit 1; }
-echo "ok: ALTER EXTENSION vector UPDATE to ${EXPECTED_VECTOR_VERSION} kept data and indexes"
+echo "[$CV] ok: ALTER EXTENSION vector UPDATE to ${PGVECTOR_VERSION} kept data and indexes"
 
 # A new database gets the new version directly, with features added after 0.5.0.
-psql_q -q -c "CREATE DATABASE kb08_fresh"
-/usr/lib/postgresql/14/bin/psql -h "$socket_dir" -p "$port" -U postgres -d kb08_fresh -v ON_ERROR_STOP=1 -qtA <<'SQL' > /tmp/fresh.out
+psql_q -c "CREATE DATABASE kb08_fresh"
+psql_q -d kb08_fresh -tA <<'SQL' > /tmp/fresh.out
 CREATE EXTENSION vector;
 SELECT extversion FROM pg_extension WHERE extname = 'vector';
 CREATE TABLE fresh (id bigint PRIMARY KEY, v vector(3), h halfvec(3), s sparsevec(5));
@@ -223,9 +237,9 @@ SELECT vector_dims('[1,2,3]'::vector) = 3
    AND binary_quantize('[1,-1,2]'::vector)::text = '101';
 SQL
 mapfile -t fresh < /tmp/fresh.out
-[[ "${fresh[0]}" == "$EXPECTED_VECTOR_VERSION" && "${fresh[-1]}" == t ]] \
+[[ "${fresh[0]}" == "$PGVECTOR_VERSION" && "${fresh[-1]}" == t ]] \
     || { echo "fresh database check failed: ${fresh[*]}" >&2; exit 1; }
-echo "ok: CREATE EXTENSION vector gives ${EXPECTED_VECTOR_VERSION} with halfvec/sparsevec/iterative scan"
+echo "[$CV] ok: CREATE EXTENSION vector gives ${PGVECTOR_VERSION} with halfvec/sparsevec/iterative scan"
 CANDIDATE_SCRIPT
 
-echo "validated KubeBlocks 0.8 PostgreSQL 14 image ${CANDIDATE_IMAGE} with pgvector ${EXPECTED_VECTOR_VERSION}"
+echo "[$CV] validated $CANDIDATE_IMAGE (postgresql-$CV, PostgreSQL $POSTGRES_VERSION) with pgvector $PGVECTOR_VERSION"
