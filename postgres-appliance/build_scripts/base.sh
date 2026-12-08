@@ -182,7 +182,10 @@ for version in $DEB_PG_SUPPORTED_VERSIONS; do
             pg_permissions-${PG_PERMISSIONS_COMMIT} \
             pg_profile-${PG_PROFILE} \
             "${EXTRA_EXTENSIONS[@]}"; do
-        make -C "$n" USE_PGXS=1 clean install-strip
+        # Separate invocations: with MAKEFLAGS=-j, "make clean install-strip" runs both
+        # goals concurrently, and clean can delete an object while it is being linked.
+        make -C "$n" USE_PGXS=1 clean
+        make -C "$n" USE_PGXS=1 install-strip
     done
 done
 
