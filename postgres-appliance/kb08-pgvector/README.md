@@ -22,7 +22,8 @@ HNSW/IVFFlat 代码还用到了一批 PG13 才有的内核接口（`IndexAmRouti
 `common/hashfn.h`、`tuplesort_reset` 等），没有官方支持的 PG12 版本。
 
 镜像只覆盖 pgvector 的 `vector.so`、bitcode、`vector.control`、SQL 升级脚本和头文件；PostgreSQL
-二进制、Patroni、Spilo 脚本、ENV、CMD 都和原 CV 镜像一致。只构建 linux/amd64。
+二进制、Patroni、Spilo 脚本、ENV、CMD 都和原 CV 镜像一致。默认只构建 linux/amd64，
+可按需加 linux/arm64（见「发布」）。
 
 ## 本地构建与验证
 
@@ -46,8 +47,21 @@ git push labring release-kb08-pgvector-v0.8.7
 ```
 
 某个 CV 发布失败时，在 Actions 页面手动运行该 workflow，`cvs` 填失败的 CV（如 `15.7.0`）重试。
+
 每个 CV 的 digest 写在 workflow 的 Summary 里，也可以用
 `docker buildx imagetools inspect ghcr.io/labring/spilo:<cv>-pgvector-v0.8.7` 查看。
+
+手动运行时还有两个选项：
+
+- `platforms` 选 `linux/amd64,linux/arm64` 发布多架构镜像。arm64 在 QEMU 里构建，并同样跑一遍 `test.sh`。
+- `overwrite` 勾选后会重建并覆盖已存在的 tag，被替换的旧 digest 写在 Summary 里，仍可按 digest 拉取。
+  重建后的镜像 digest 一定会变；节点上已缓存旧镜像且 `imagePullPolicy: IfNotPresent` 的 Pod 不受影响，
+  新调度到其他节点的 Pod 会拉到新镜像。
+
+```bash
+gh workflow run release-kb08-pgvector.yml --repo labring/spilo \
+  -f cvs="14.7.2 14.8.0" -f platforms=linux/amd64,linux/arm64 -f overwrite=true
+```
 
 ## 在 KB 0.8 集群上启用
 
