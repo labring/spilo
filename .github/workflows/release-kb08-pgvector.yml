@@ -191,9 +191,13 @@ jobs:
           EXPECTED_ARCHITECTURE: arm64
           SPILO_TEST_IMAGE: ${{ env.TEST_IMAGE }}:${{ matrix.cv }}-arm64
         run: |
-          # The amd64 test left the amd64 base image under the same reference.
+          # The amd64 test left the amd64 base image under the same digest reference, and the
+          # classic image store cannot hold a second platform for it: remove it, then pull arm64.
           base_image=$("$CONTEXT/build.sh" --env "$CV" | sed -n 's/^BASE_IMAGE=//p')
+          docker image rm --force "$base_image" > /dev/null 2>&1 || true
           docker pull --quiet --platform linux/arm64 "$base_image" > /dev/null
+          actual=$(docker image inspect --format '{{ .Architecture }}' "$base_image")
+          [[ "$actual" == arm64 ]] || { echo "base image is $actual, expected arm64" >&2; exit 1; }
           "$CONTEXT/test.sh"
 
       - name: Push tested image
