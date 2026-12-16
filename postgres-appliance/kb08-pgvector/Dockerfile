@@ -1,4 +1,4 @@
-# pgvector 0.8.7 on top of a KubeBlocks 0.8 PostgreSQL ClusterVersion image.
+# pgvector 0.8.7 on top of a KubeBlocks 0.8 or 0.9 PostgreSQL image.
 #
 # The per-version build args come from versions.tsv; build.sh and the release workflow
 # pass them. The image keeps every byte of the base image and only replaces the pgvector
@@ -67,6 +67,8 @@ FROM ${BASE_IMAGE}
 
 ARG BASE_IMAGE
 ARG CV
+ARG KB_VERSION
+ARG SERVICE_VERSION
 ARG PG_MAJOR
 ARG POSTGRES_PACKAGE_VERSION
 ARG POSTGRES_VERSION
@@ -78,7 +80,7 @@ COPY --from=pgvector-builder /opt/extensions/ /
 
 # Fail the build if an arg is missing, the copy did not take, or the new library cannot
 # be loaded with the runtime libraries of the base image.
-RUN for arg in CV PG_MAJOR POSTGRES_PACKAGE_VERSION POSTGRES_VERSION IMAGE_VERSION; do \
+RUN for arg in CV KB_VERSION SERVICE_VERSION PG_MAJOR POSTGRES_PACKAGE_VERSION POSTGRES_VERSION IMAGE_VERSION; do \
         eval "test -n \"\${$arg}\"" || { echo "build arg $arg is required" >&2; exit 1; }; \
     done \
     && grep -qx "default_version = '${PGVECTOR_VERSION}'" \
@@ -91,10 +93,10 @@ RUN for arg in CV PG_MAJOR POSTGRES_PACKAGE_VERSION POSTGRES_VERSION IMAGE_VERSI
 LABEL org.opencontainers.image.base.name="${BASE_IMAGE}" \
       org.opencontainers.image.source="https://github.com/labring/spilo" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
-      io.labring.spilo.kubeblocks.version="0.8" \
+      io.labring.spilo.kubeblocks.version="${KB_VERSION}" \
       io.labring.spilo.postgresql.version="${POSTGRES_VERSION}" \
       io.labring.spilo.postgresql.package-version="${POSTGRES_PACKAGE_VERSION}" \
-      io.labring.spilo.postgresql.cv-lineage="postgresql-${CV}" \
+      io.labring.spilo.postgresql.cv-lineage="postgresql-${SERVICE_VERSION}" \
       io.labring.spilo.extension.vector.version="${PGVECTOR_VERSION}" \
       io.labring.spilo.extension.vector.source="https://github.com/pgvector/pgvector/tree/${PGVECTOR_COMMIT}" \
       io.labring.spilo.extensions="vector=${PGVECTOR_VERSION}"

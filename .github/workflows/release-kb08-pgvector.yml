@@ -1,11 +1,12 @@
 name: Release KB 0.8 pgvector images
 
 # Builds ghcr.io/labring/spilo:<cv>-pgvector-v0.8.7 for every KubeBlocks 0.8 PostgreSQL
-# ClusterVersion listed in postgres-appliance/kb08-pgvector/versions.tsv.
+# ClusterVersion listed in postgres-appliance/kb08-pgvector/versions.tsv, and for the KubeBlocks 0.9
+# versions listed there with a -kb09 suffix.
 #
 # Release all CVs by pushing the tag release-kb08-pgvector-v0.8.7.
 # Release some CVs (e.g. to retry one that failed) with workflow_dispatch and a CV list.
-# Each CV is built, tested against its KB 0.8 base image, and only then pushed.
+# Each CV is built, tested against its KB base image, and only then pushed.
 # Tag pushes build linux/amd64 and never overwrite an existing image tag.
 # workflow_dispatch can add linux/arm64 (every platform is tested before the push) and,
 # with overwrite, rebuild a tag that already exists; the replaced digest is written to the
@@ -163,7 +164,7 @@ jobs:
           cache-from: type=gha,scope=kb08-pgvector-${{ matrix.cv }}-amd64
           cache-to: type=gha,mode=max,scope=kb08-pgvector-${{ matrix.cv }}-amd64
 
-      - name: Validate image, upgrade from the KB 0.8 base image and fresh install
+      - name: Validate image, upgrade from the KB base image and fresh install
         env:
           CV: ${{ matrix.cv }}
           DOCKER_DEFAULT_PLATFORM: linux/amd64
