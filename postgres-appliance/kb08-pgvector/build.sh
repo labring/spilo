@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# Build (and optionally test) the KubeBlocks 0.8 pgvector images described in versions.tsv.
+# Build (and optionally test) the KubeBlocks 0.8 and 0.9 pgvector images described in versions.tsv.
 #
 #   build.sh                     build every CV as local/spilo-kb08-pgvector:<cv>
 #   build.sh 14.8.0 16.4.0       build only these CVs
+#   build.sh 14.8.0-kb09         build the KubeBlocks 0.9 image of 14.8.0
 #   build.sh --test [cv ...]     build, then run test.sh against each image
 #   build.sh --list              print the CVs, one per line
 #   build.sh --list-json         print the CVs as a JSON array (release workflow matrix)
@@ -30,9 +31,11 @@ print_env() {
         echo "unknown CV '$cv'; known: $(list_cvs | paste -sd' ' -)" >&2
         return 1
     fi
-    IFS=$'\t' read -r cv pg_major base_image postgres_package libpq_package postgres_version old_vector <<< "$row"
+    IFS=$'\t' read -r cv kb_version pg_major base_image postgres_package libpq_package postgres_version old_vector <<< "$row"
     cat <<EOF
 CV=$cv
+KB_VERSION=$kb_version
+SERVICE_VERSION=${cv%-kb09}
 PG_MAJOR=$pg_major
 BASE_IMAGE=$base_image
 POSTGRES_PACKAGE_VERSION=$postgres_package
@@ -85,6 +88,6 @@ done
 if $run_tests; then
     for cv in "${cvs[@]}"; do
         echo "==> testing $LOCAL_IMAGE:$cv"
-        DOCKER_DEFAULT_PLATFORM="$PLATFORM" CV="$cv" SPILO_TEST_IMAGE="$LOCAL_IMAGE:$cv" "$HERE/test.sh"
+        DOCKER_DEFAULT_PLATFORM="$PLATFORM" EXPECTED_ARCHITECTURE="${PLATFORM#linux/}" CV="$cv" SPILO_TEST_IMAGE="$LOCAL_IMAGE:$cv" "$HERE/test.sh"
     done
 fi

@@ -1,6 +1,7 @@
-# KubeBlocks 0.8 PostgreSQL 镜像：pgvector 0.8.7
+# KubeBlocks 0.8 / 0.9 PostgreSQL 镜像：pgvector 0.8.7
 
-给 KubeBlocks 0.8 postgresql addon 的各个 ClusterVersion 镜像加上 pgvector 0.8.7。
+给 KubeBlocks 0.8 postgresql addon 的各个 ClusterVersion 镜像，以及 KubeBlocks 0.9 的 14.8.0 镜像
+加上 pgvector 0.8.7。
 每个 CV 的基础镜像、PG 包版本都记录在 [`versions.tsv`](versions.tsv)，构建脚本、测试和发布
 workflow 都只读这一份表。
 
@@ -16,6 +17,15 @@ workflow 都只读这一份表。
 
 注意：14.x 镜像 tag 写的是 14.7.2 / 14.8.0，但镜像内实际都是 PostgreSQL 14.10，验收时检查
 `server_version_num=140010`。
+
+### KubeBlocks 0.9
+
+| KB 0.9 版本 | 基础镜像（按 digest 固定） | 镜像内实际 PG | `server_version_num` | 原 pgvector | 新镜像 |
+| --- | --- | --- | --- | --- | --- |
+| `14.8.0` | `apecloud/spilo:14.8.0-pgvector-v0.6.1` | 14.11 | 140011 | 0.6.1 | `ghcr.io/labring/spilo:14.8.0-kb09-pgvector-v0.8.7` |
+
+KB 0.9 的 14.8.0 基础镜像是 PG 14.11，KB 0.8 的是 14.10，所以两者不能混用，构建时用 `14.8.0-kb09`
+作为 CV 名。KB 0.9 的 15.7.0、16.4.0 与 KB 0.8 用的是同一个基础镜像（digest 相同），不需要单独构建。
 
 PG12：pgvector 从 0.8.0 起不再支持 PostgreSQL 12，0.8.7 源码在 PG12 上直接 `#error`，去掉这个检查后
 HNSW/IVFFlat 代码还用到了一批 PG13 才有的内核接口（`IndexAmRoutine` 新字段、reloptions 新接口、

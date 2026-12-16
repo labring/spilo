@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Validate one KubeBlocks 0.8 pgvector image:
+# Validate one KubeBlocks 0.8 or 0.9 pgvector image:
 #   1. the image keeps the base image's PostgreSQL package, environment and command;
-#   2. data and indexes created by the original KB 0.8 CV image (its old pgvector)
+#   2. data and indexes created by the original KB image (its old pgvector)
 #      keep working after the image switch and after ALTER EXTENSION vector UPDATE;
 #   3. a new database gets pgvector 0.8.7.
 #
@@ -56,7 +56,10 @@ actual=$(label "$CANDIDATE_IMAGE" org.opencontainers.image.version)
 [[ "$actual" == "$EXPECTED_IMAGE_VERSION" ]] || fail "expected image version $EXPECTED_IMAGE_VERSION, got ${actual:-unknown}"
 
 actual=$(label "$CANDIDATE_IMAGE" io.labring.spilo.postgresql.cv-lineage)
-[[ "$actual" == "postgresql-$CV" ]] || fail "expected CV lineage postgresql-$CV, got ${actual:-unknown}"
+[[ "$actual" == "postgresql-$SERVICE_VERSION" ]] || fail "expected CV lineage postgresql-$SERVICE_VERSION, got ${actual:-unknown}"
+
+actual=$(label "$CANDIDATE_IMAGE" io.labring.spilo.kubeblocks.version)
+[[ "$actual" == "$KB_VERSION" ]] || fail "expected KubeBlocks version $KB_VERSION, got ${actual:-unknown}"
 
 actual=$(docker image inspect --format '{{ json .Config.Cmd }}' "$CANDIDATE_IMAGE")
 [[ "$actual" == '["/bin/sh","/launch.sh","init"]' ]] || fail "unexpected image command $actual"
@@ -242,4 +245,4 @@ mapfile -t fresh < /tmp/fresh.out
 echo "[$CV] ok: CREATE EXTENSION vector gives ${PGVECTOR_VERSION} with halfvec/sparsevec/iterative scan"
 CANDIDATE_SCRIPT
 
-echo "[$CV] validated $CANDIDATE_IMAGE (postgresql-$CV, PostgreSQL $POSTGRES_VERSION) with pgvector $PGVECTOR_VERSION"
+echo "[$CV] validated $CANDIDATE_IMAGE (postgresql-$SERVICE_VERSION, KubeBlocks $KB_VERSION, PostgreSQL $POSTGRES_VERSION) with pgvector $PGVECTOR_VERSION"
